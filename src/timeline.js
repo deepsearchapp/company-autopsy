@@ -1,0 +1,136 @@
+// Short navigation labels. The text of the filing determines what happened.
+const topics = new Map(Object.entries({
+  '1.01': 'Material agreement',
+  '1.02': 'End of material agreement',
+  '1.03': 'Bankruptcy or receivership',
+  '1.05': 'Cybersecurity incident',
+  '2.01': 'Completed acquisition or disposition of assets',
+  '2.02': 'Operating results or financial condition',
+  '2.03': 'New financial obligation',
+  '2.04': 'Trigger affecting a financial obligation',
+  '2.05': 'Exit or disposal costs',
+  '2.06': 'Material impairment',
+  '3.01': 'Listing or delisting notice',
+  '3.02': 'Unregistered equity sale',
+  '3.03': 'Change to security holder rights',
+  '4.01': 'Change of accountant',
+  '4.02': 'Non-reliance on prior financial reporting',
+  '5.01': 'Change in control',
+  '5.02': 'Director, officer or compensation matter',
+  '5.03': 'Charter, bylaws or fiscal year change',
+  '5.07': 'Shareholder vote',
+  '7.01': 'Regulation FD disclosure',
+  '8.01': 'Other events',
+  '9.01': 'Financial statements or exhibits'
+}))
+
+export function day(s) {
+  if (typeof s !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(s)) return false
+  const time = Date.parse(s)
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(s)
+}
+
+export function cik(value) {
+  if (!['string', 'number'].includes(typeof value) || !/^\d{1,10}$/.test(value) || !Number(value))
+    throw Error('Expected a positive SEC CIK of at most 10 digits.')
+  return String(value).padStart(10, '0')
+}
+
+export function validItem(x) {
+  return typeof x === 'string' && /^\d{1,2}(?:\.\d{2})?$/.test(x)
+}
+
+function parseItems(value) {
+  if (typeof value !== 'string') throw Error('Missing items field.')
+  if (!value.trim()) return []
+  const codes = [...new Set(value.split(',').map(s => s.trim()))]
+  if (!codes.every(validItem)) throw Error('Unexpected item format. Inspect the source.')
+  return codes.map(code => ({ code, topic: topics.get(code) ?? 'Read filing for topic' }))
+}
+
+function rows({ data, source }, id, demo) {
+  const fields = ['form', 'filingDate', 'reportDate', 'items', 'accessionNumber']
+  if (!fields.every(k => Array.isArray(data?.[k]) && data[k].length === data.form.length))
+    throw Error('Expected aligned SEC submission columns.')
+  const results = []
+  for (const [i, form] of data.form.entries()) {
+    if (typeof form !== 'string' || !form.trim()) throw Error('Missing form type.')
+    if (form !== '8-K' && form !== '8-K/A') continue
+    const filed = data.filingDate[i]
+    const report = data.reportDate[i] === '' ? null : data.reportDate[i]
+    const accession = data.accessionNumber[i]
+    if (!day(filed) || (report !== null && !day(report))) throw Error('Invalid 8-K date.')
+    if (typeof accession !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(accession))
+      throw Error('Invalid accession number.')
+    const path = Number(id) + '/' + accession.replaceAll('-', '') + '/' + accession + '-index.html'
+    results.push({
+      form, accession, filed, report,
+      daysApart: report ? (Date.parse(filed) - Date.parse(report)) / 86400000 : null,
+      items: parseItems(data.items[i]),
+      source, row: i, url: demo ? null : 'https://www.sec.gov/Archives/edgar/data/' + path
+    })
+  }
+  return results
+}
+
+export function build({ root, parts, mode }, filters = {}) {
+  const id = cik(root.cik)
+  if (typeof root.name !== 'string' || !root.name.trim()) throw Error('Missing entity name.')
+  const name = root.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
+  const { since = null, through = null, crossing = null, item = null, order = 'filed' } = filters
+  const warnings = []
+  const remaining = root.filings.files.length - (parts.length - 1)
+  if (remaining) warnings.push(remaining + ' older SEC file(s) omitted. Coverage is partial.')
+  if (mode === 'demo') warnings.push('Fictional example. No real company or filing links.')
+  if (mode === 'file') warnings.push('Local data. Verify the entity and accessions against EDGAR.')
+  const seen = new Set()
+  const entries = []
+  for (const part of parts) {
+    for (const row of rows(part, id, mode === 'demo')) {
+      if (seen.has(row.accession)) throw Error('Duplicate accession. Check source overlap.')
+      seen.add(row.accession)
+      if ((since && row.filed < since) || (through && row.filed > through)) continue
+      if (crossing && (!row.report || row.report > crossing || row.filed <= crossing)) continue
+      if (item && !row.items.some(t => t.code === item)) continue
+      entries.push(row)
+    }
+  }
+  const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
+  entries.sort((a, b) => compare(a[order] ?? '~', b[order] ?? '~') ||
+    compare(a.filed, b.filed) || compare(a.accession, b.accession))
+  if (!entries.length) warnings.push('No matching filings in the loaded data. Events may still have occurred.')
+  if (entries.some(e => !e.report)) warnings.push('Missing report dates sort last in report order.')
+  if (entries.some(e => e.daysApart < 0)) warnings.push('A report date follows its filing date. Inspect the filing.')
+  return {
+    schemaVersion: 1, mode, entity: { cik: id, name },
+    filters: { since, through, crossing, item, order },
+    coverage: { olderFilesOmitted: remaining, sources: parts.map(({ data, ...meta }) => meta) },
+    counts: { filings: entries.length, amendments: entries.filter(e => e.form === '8-K/A').length },
+    warnings, entries
+  }
+}
+
+export function render(result) {
+  const { entity, counts, entries, warnings, filters } = result
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+  const lines = [
+    entity.name + '  ·  CIK ' + entity.cik,
+    plural(counts.filings, 'filing') + ' including ' + plural(counts.amendments, 'amendment') +
+      '  ·  sorted by ' + (filters.order === 'filed' ? 'filing date' : 'report date'),
+    ...(filters.since || filters.through
+      ? ['Filing window  ' + (filters.since ?? 'earliest loaded') + ' to ' + (filters.through ?? 'latest loaded')]
+      : []),
+    ...(filters.item ? ['Item ' + filters.item] : []),
+    ...(filters.crossing ? ['Report on or before ' + filters.crossing + ', filed later'] : []),
+    ...warnings.map(s => '! ' + s), ''
+  ]
+  for (const e of entries) {
+    lines.push('Filed ' + e.filed + '    Report ' + (e.report ?? 'unknown') +
+      (e.report ? '    ' + e.daysApart + 'd' : '') + '    ' + e.form)
+    if (!e.items.length) lines.push('  No items listed')
+    for (const t of e.items) lines.push('  ' + t.code + '  ' + t.topic)
+    lines.push('  ' + (e.url ?? 'demo row ' + e.row), '')
+  }
+  lines.push('Report dates apply to filings. Check the text for individual events and amendment links.')
+  return lines.join('\n')
+}

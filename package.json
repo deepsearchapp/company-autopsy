@@ -1,0 +1,13 @@
+{
+  "name": "@deepsearchapp/company-autopsy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Build a two-date company timeline from SEC 8-K filings.",
+  "type": "module",
+  "bin": { "company-autopsy": "src/cli.js" },
+  "engines": { "node": ">=22" },
+  "license": "MIT",
+  "repository": "github:deepsearchapp/company-autopsy",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "files": ["src", "art/cover.jpg", "SKILL.md", "examples"]
+}

@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto'
+import { open } from 'node:fs/promises'
+import { setTimeout as wait } from 'node:timers/promises'
+import { cik } from './timeline.js'
+
+const limit = 16 * 1024 * 1024
+async function bytes(stream) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of stream) {
+    total += chunk.length
+    if (total > limit) throw Error('Input exceeds 16 MiB.')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
+function decode(buffer, source) {
+  const sha256 = createHash('sha256').update(buffer).digest('hex')
+  try {
+    return { data: JSON.parse(buffer.toString('utf8')), source, sha256 }
+  } catch {
+    throw Error('Expected a JSON submissions file.')
+  }
+}
+
+export async function load(mode, arg, history, request = fetch) {
+  const live = mode === 'sec'
+  const id = live ? cik(arg) : null
+  const agent = process.env.SEC_USER_AGENT
+  if (live && (!agent || !/^[ -~]{1,180}$/.test(agent) || !/\S+@\S+\.\S+/.test(agent)))
+    throw Error('Set SEC_USER_AGENT to your organization and public contact email.')
+  async function get(file) {
+    const url = 'https://data.sec.gov/submissions/' + file
+    const res = await request(url, {
+      headers: { 'User-Agent': agent }, redirect: 'error', signal: AbortSignal.timeout(15000)
+    })
+    if (!res.ok) throw Error('SEC HTTP ' + res.status + '. Check the CIK and access policy before retrying.')
+    return { ...decode(await bytes(res.body), url), fetchedAt: new Date().toISOString() }
+  }
+  async function local() {
+    const demo = mode === 'demo'
+    const path = demo ? new URL('../examples/demo.json', import.meta.url) : arg
+    const handle = await open(path, 'r')
+    try {
+      if (!(await handle.stat()).isFile()) throw Error('Expected a regular file.')
+      return decode(await bytes(handle.createReadStream({ autoClose: false })), demo ? 'examples/demo.json' : 'local')
+    } finally {
+      await handle.close()
+    }
+  }
+  const first = live ? await get('CIK' + id + '.json') : await local()
+  const root = first.data
+  if (!root?.filings?.recent || !Array.isArray(root.filings.files))
+    throw Error('Expected an SEC submissions object with filings.recent and filings.files.')
+  if (live && cik(root.cik) !== id) throw Error('Response CIK differs from request.')
+  const parts = [{ ...first, data: root.filings.recent }]
+  if (history && live) {
+    const files = root.filings.files
+    if (files.length > 12) throw Error('More than 12 archive files. Omit --history for recent filings only.')
+    for (const file of files) {
+      if (typeof file?.name !== 'string' || !file.name.startsWith('CIK' + id + '-') ||
+        !/^CIK\d{10}-submissions-\d{3}\.json$/.test(file.name)) throw Error('Unexpected SEC archive name.')
+      await wait(350)
+      parts.push(await get(file.name))
+    }
+  }
+  if (mode === 'file' && root.fictional === true) mode = 'demo'
+  return { mode, root, parts }
+}
