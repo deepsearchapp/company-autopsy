@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { load } from './source.js'
 import { build, day, render, validItem } from './timeline.js'
@@ -16,11 +17,12 @@ const help = `company-autopsy — trace a company's SEC current reports
   --item 2.01             require an exact item code
   --history               include up to 12 older SEC files (sec only)
   --json                  machine-readable output
+  --version               print the version
   --help                  show this guide`
 
 function args() {
   const options = Object.fromEntries(['since', 'through', 'crossing', 'order', 'item'].map(k => [k, { type: 'string' }]))
-  for (const k of ['help', 'history', 'json']) options[k] = { type: 'boolean' }
+  for (const k of ['help', 'version', 'history', 'json']) options[k] = { type: 'boolean' }
   let parsed
   try {
     parsed = parseArgs({ options, allowPositionals: true, tokens: true })
@@ -31,6 +33,7 @@ function args() {
   const keys = tokens.filter(t => t.kind === 'option').map(t => t.name)
   if (new Set(keys).size !== keys.length) throw Error('Duplicate option.')
   if (values.help || !process.argv.slice(2).length) return
+  if (values.version) return { mode: 'version' }
   const [mode, arg] = positionals
   if (!['demo', 'file', 'sec'].includes(mode) || positionals.length !== (mode === 'demo' ? 1 : 2))
     throw Error('Choose demo, file PATH or sec CIK. See --help.')
@@ -47,6 +50,8 @@ let exit = 2
 try {
   const command = args()
   if (!command) console.log(help)
+  else if (command.mode === 'version')
+    console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version)
   else {
     const { mode, arg, values } = command
     exit = 1
