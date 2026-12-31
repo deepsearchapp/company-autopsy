@@ -38,6 +38,13 @@ test('item selection retains companion items and ignores partial codes', () => {
   assert.deepEqual(x.entries[0].items.map(t => t.code), ['2.01','9.01'])
   assert.equal(build(demo, { item: '2' }).counts.filings, 0)
 })
+test('every item on the current form has a topic', () => {
+  const last = { 1: 5, 2: 6, 3: 3, 4: 2, 5: 8, 6: 6, 7: 1, 8: 1, 9: 1 }
+  const codes = Object.entries(last).flatMap(([section, n]) =>
+    Array.from({ length: n }, (_, i) => section + '.0' + (i + 1)))
+  const [entry] = build(edit(a => { a.items[4] = codes.join(',') })).entries
+  assert.deepEqual(entry.items.filter(i => i.topic === 'Read filing for topic'), [])
+})
 test('legacy and unknown codes survive without invented meaning', () => {
   const x = build(edit(a => { a.items[4] = '1, 6.99,1' }))
   assert.deepEqual(x.entries[0].items.map(i => i.code), ['1','6.99'])
