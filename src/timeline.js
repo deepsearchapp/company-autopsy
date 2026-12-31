@@ -40,6 +40,14 @@ export function validItem(x) {
   return typeof x === 'string' && /^\d{1,2}(?:\.\d{2})?$/.test(x)
 }
 
+// SEC lists the filing dates each older file covers. A listed end can be a day
+// early, so allow a week.
+export function mayMatch(file, { since, through, crossing }) {
+  if (!day(file?.filingFrom) || !day(file.filingTo)) return true
+  const end = new Date(Date.parse(file.filingTo) + 7 * 86400000).toISOString().slice(0, 10)
+  return !((since && end < since) || (crossing && end <= crossing) || (through && file.filingFrom > through))
+}
+
 function parseItems(value) {
   if (typeof value !== 'string') throw Error('Missing items field.')
   if (!value.trim()) return []
@@ -79,7 +87,8 @@ export function build({ root, parts, mode }, filters = {}) {
   const name = root.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
   const { since = null, through = null, crossing = null, item = null, order = 'filed' } = filters
   const warnings = []
-  const remaining = root.filings.files.length - (parts.length - 1)
+  const unread = root.filings.files.filter(f => !parts.some(p => p.source.endsWith('/' + f?.name)))
+  const remaining = unread.filter(f => mayMatch(f, filters)).length
   if (remaining) warnings.push(remaining + ' older SEC file(s) omitted. Coverage is partial.')
   if (mode === 'demo') warnings.push('Fictional example. No real company or filing links.')
   if (mode === 'file') warnings.push('Local data. Verify the entity and accessions against EDGAR.')
@@ -104,7 +113,10 @@ export function build({ root, parts, mode }, filters = {}) {
   return {
     schemaVersion: 1, mode, entity: { cik: id, name },
     filters: { since, through, crossing, item, order },
-    coverage: { olderFilesOmitted: remaining, sources: parts.map(({ data, ...meta }) => meta) },
+    coverage: {
+      olderFilesOmitted: remaining, olderFilesOutsideDates: unread.length - remaining,
+      sources: parts.map(({ data, ...meta }) => meta)
+    },
     counts: { filings: entries.length, amendments: entries.filter(e => e.form === '8-K/A').length },
     warnings, entries
   }

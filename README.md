@@ -35,15 +35,16 @@ The first query returns zero filings. On May 6 one qualifies. The last command s
 
 ## Check a real company
 
-Use the company's numeric Central Index Key (CIK) from [EDGAR](https://www.sec.gov/edgar/search/). Confirm the entity first. Replace the sample contact with your own public contact before running. The example CIK is Apple's.
+Use the company's numeric Central Index Key (CIK) from [EDGAR](https://www.sec.gov/edgar/search/). Confirm the entity first. Replace the sample contact with your own public contact before running. The example CIKs are Apple's and JPMorgan's.
 
 ```sh
 export SEC_USER_AGENT='Your Organization research@example.org'
 node src/cli.js sec 320193 --since 2025-01-01 --item 2.02
 node src/cli.js sec 320193 --history --crossing 2025-05-01 --json
+node src/cli.js sec 19617 --history --since 2025-06-01
 ```
 
-Only `sec` makes network requests. It sends the CIK and your user agent to data.sec.gov. The SEC can see your IP. No telemetry, account or paid service. Follow the [SEC access policy](https://www.sec.gov/os/accessing-edgar-data). Run queries sequentially. The CLI makes one request by default. With `--history` it adds one per listed archive, spaced at least 350 ms apart, and refuses more than 12 archives. Each response has a 15 second timeout and a 16 MiB limit. A failed request stops the run.
+Only `sec` makes network requests. It sends the CIK and your user agent to data.sec.gov. The SEC can see your IP. No telemetry, account or paid service. Follow the [SEC access policy](https://www.sec.gov/os/accessing-edgar-data). Run queries sequentially. The CLI makes one request by default. With `--history` it adds one per archive that can hold filings in your dates, spaced at least 350 ms apart, and refuses more than 12 archives. Large banks have dozens, so give those a start date. Each response has a 15 second timeout and a 16 MiB limit. A failed request stops the run.
 
 For a saved [submissions JSON file](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), use `node src/cli.js file submissions.json --json`. Supply the full root object, up to 16 MiB, with `cik`, `name`, `filings.recent` and `filings.files`. See [the example](examples/demo.json). The local reader never opens linked archives. Set `fictional` to true for invented data to suppress EDGAR links.
 
@@ -55,7 +56,7 @@ For a saved [submissions JSON file](https://www.sec.gov/search-filings/edgar-app
 | `--crossing DATE` | Keep rows where report date ≤ DATE < filing date. This deliberately looks forward. |
 | `--order filed`, `--order report` | Earliest first. Missing report dates sort last. Ties use filing date then accession. |
 | `--item CODE` | Exact match, retaining other items from the same filing. |
-| `--history` | Include older submissions files in live mode. |
+| `--history` | Include older submissions files in live mode. With a date option, only those that can match. |
 | `--json` | One JSON object on stdout. Errors go to stderr as JSON. |
 
 Filters combine. Exit 0 includes empty results. Exit 1 means input or retrieval failed. Exit 2 means incorrect usage. Run `node src/cli.js --help` for syntax and `npm test` for offline tests.
@@ -64,7 +65,7 @@ JSON schema version 1 includes entity, mode, filters, counts, warnings, coverage
 
 ## What the dates can tell you
 
-- Only 8-K and 8-K/A metadata are included. The default loads recent submissions. Check `olderFilesOmitted` before interpreting a gap. Even a full run covers only what EDGAR supplies for this CIK.
+- Only 8-K and 8-K/A metadata are included. The default loads recent submissions. Check `olderFilesOmitted` before interpreting a gap. It counts unread files that can hold filings in your dates. `olderFilesOutsideDates` counts the rest. Even a full run covers only what EDGAR supplies for this CIK.
 - A [Form 8-K](https://www.sec.gov/files/form8-k.pdf) can cover several events. Its report date need not apply to each item. Missing dates stay unknown. Item labels are reading aids. Legacy and unrecognized codes stay visible.
 - The filing date filter operates on today's metadata. It cannot reconstruct an earlier database, tell you the first time news broke or measure filing compliance. The displayed company name can also change.
 - Each accession stays separate. Read the linked documents before connecting an amendment to an original, identifying a transaction or drawing conclusions about causes. Company Autopsy makes no assessment of business health.

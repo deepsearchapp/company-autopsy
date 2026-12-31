@@ -55,7 +55,7 @@ try {
   else {
     const { mode, arg, values } = command
     exit = 1
-    const result = build(await load(mode, arg, values.history), values)
+    const result = build(await load(mode, arg, values.history, fetch, values), values)
     console.log(values.json ? JSON.stringify(result, null, 2) : render(result))
   }
 } catch (e) {

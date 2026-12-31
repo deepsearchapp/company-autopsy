@@ -38,6 +38,42 @@ test('reject other identities, redirects in archive names and large archive list
     await assert.rejects(load('sec', '1', true, async () => Response.json(obj)))
   }
 })
+const older = [['001', '2016-01-01', '2019-12-30'], ['002', '2001-01-01', '2015-12-31']]
+  .map(([n, filingFrom, filingTo]) => ({ name: 'CIK0000000001-submissions-' + n + '.json', filingFrom, filingTo }))
+const withFiles = files => ({ ...fixture, filings: { ...fixture.filings, files } })
+test('only older files that can hold filings in the requested dates count as omitted', async () => {
+  const recent = await load('sec', '1', false, async () => Response.json(withFiles(older)))
+  for (const [filters, omitted] of [
+    [{}, 2],
+    [{ since: '2025-01-01' }, 0],
+    [{ since: '2019-12-31' }, 1],
+    [{ through: '2015-06-01' }, 1],
+    [{ since: '2010-01-01', through: '2017-01-01' }, 2],
+    [{ crossing: '2018-05-01' }, 1],
+    [{ crossing: '2025-05-01' }, 0]
+  ]) {
+    const { coverage, warnings } = build(recent, filters)
+    assert.equal(coverage.olderFilesOmitted, omitted, JSON.stringify(filters))
+    assert.equal(coverage.olderFilesOutsideDates, 2 - omitted)
+    assert.equal(warnings.some(w => /partial/.test(w)), omitted > 0)
+  }
+})
+test('dates limit which older files are downloaded, also past the usual maximum', async () => {
+  const urls = []
+  const many = [...older, ...Array(20).fill({ ...older[0], filingFrom: '1994-01-01', filingTo: '1999-12-31' })]
+  const request = async url => {
+    urls.push(url)
+    return Response.json(url.includes('-submissions-')
+      ? { form: ['8-K'], reportDate: [''], filingDate: ['2016-02-01'], accessionNumber: ['0000000001-16-000001'], items: [''] }
+      : withFiles(many))
+  }
+  const filters = { since: '2016-01-15', through: '2016-12-31' }
+  const x = build(await load('sec', '1', true, request, filters), filters)
+  assert.deepEqual(urls.map(u => u.split('/').at(-1)), ['CIK0000000001.json', older[0].name])
+  assert.deepEqual(x.entries.map(e => e.filed), ['2016-02-01'])
+  assert.equal(x.coverage.olderFilesOmitted, 0)
+  await assert.rejects(load('sec', '1', true, request), /22.*--since/)
+})
 test('archive failure does not yield a partial timeline', async () => {
   await assert.rejects(load('sec', '1', true, async url => url.endsWith(file)
     ? new Response(null, { status: 429 }) : Response.json(mockRoot())), /429/)
