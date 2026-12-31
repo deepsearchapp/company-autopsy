@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
-import { cik } from './timeline.js'
+import { cik, mayMatch } from './timeline.js'
 
 const limit = 16 * 1024 * 1024
 async function bytes(stream) {
@@ -24,7 +24,7 @@ function decode(buffer, source) {
   }
 }
 
-export async function load(mode, arg, history, request = fetch) {
+export async function load(mode, arg, history, request = fetch, filters = {}) {
   const live = mode === 'sec'
   const id = live ? cik(arg) : null
   const agent = process.env.SEC_USER_AGENT
@@ -56,8 +56,9 @@ export async function load(mode, arg, history, request = fetch) {
   if (live && cik(root.cik) !== id) throw Error('Response CIK differs from request.')
   const parts = [{ ...first, data: root.filings.recent }]
   if (history && live) {
-    const files = root.filings.files
-    if (files.length > 12) throw Error('More than 12 archive files. Omit --history for recent filings only.')
+    const files = root.filings.files.filter(file => mayMatch(file, filters))
+    if (files.length > 12)
+      throw Error('More than 12 archive files (' + files.length + '). Narrow the filing dates with --since or --through, or omit --history for recent filings only.')
     for (const file of files) {
       if (typeof file?.name !== 'string' || !file.name.startsWith('CIK' + id + '-') ||
         !/^CIK\d{10}-submissions-\d{3}\.json$/.test(file.name)) throw Error('Unexpected SEC archive name.')
