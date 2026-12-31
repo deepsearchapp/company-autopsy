@@ -50,6 +50,38 @@ test('legacy and unknown codes survive without invented meaning', () => {
   assert.deepEqual(x.entries[0].items.map(i => i.code), ['1','6.99'])
   assert.ok(x.entries[0].items.every(i => i.topic === 'Read filing for topic'))
 })
+const old = (filed, items) => edit(a => {
+  a.filingDate[4] = a.reportDate[4] = filed
+  a.items[4] = items
+})
+test('item numbers used before August 23, 2004 have their own topics', () => {
+  const topics = (filed, items) => build(old(filed, items)).entries[0].items.map(i => i.topic)
+  const all = Array.from({ length: 12 }, (_, i) => i + 1).join(',')
+  assert.deepEqual(topics('2004-08-20', all), ['Change in control', 'Acquisition or disposition of assets',
+    'Bankruptcy or receivership', 'Change of accountant', 'Other events', 'Resignation of directors',
+    'Financial statements or exhibits', 'Change in fiscal year', 'Regulation FD disclosure',
+    'Code of ethics change or waiver', 'Trading suspension under employee benefit plans',
+    'Operating results or financial condition'])
+  assert.deepEqual(topics('2004-08-23', '5'), ['Read filing for topic'])
+  assert.deepEqual(topics('2004-08-20', '13'), ['Read filing for topic'])
+  // Regulation FD took item 9 over from sales under Regulation S.
+  assert.deepEqual(topics('2000-10-20', '9'), ['Equity sale under Regulation S'])
+  assert.deepEqual(topics('2000-10-23', '9'), ['Regulation FD disclosure'])
+})
+test('an item search counts filings that use the other number for its subject', () => {
+  const hint = (input, filters) => build(input, filters).warnings.filter(w => /Repeat with/.test(w))
+  const early = old('2003-07-17', '2,7')
+  assert.deepEqual(hint(early, { item: '2.01' }),
+    ['1 filing(s) before August 23, 2004 have this subject under item 2. Repeat with --item 2.'])
+  assert.deepEqual(hint(early, { item: '2' }),
+    ['2 filing(s) since August 23, 2004 have this subject under item 2.01. Repeat with --item 2.01.'])
+  assert.equal(build(early, { item: '2.01' }).counts.filings, 2)
+  // Filings outside the dates, other subjects and the older use of item 9 need no hint.
+  assert.deepEqual(hint(early, { item: '2.01', since: '2004-01-01' }), [])
+  assert.deepEqual(hint(early, { item: '1.01' }), [])
+  assert.deepEqual(hint(old('1998-06-24', '9'), { item: '7.01' }), [])
+  assert.equal(hint(old('2001-06-24', '9'), { item: '7.01' }).length, 1)
+})
 test('missing report dates sort last and cannot match a crossing', () => {
   const input = edit(a => { a.reportDate[4] = '' })
   assert.equal(build(input, { order: 'report' }).entries.at(-1).daysApart, null)
