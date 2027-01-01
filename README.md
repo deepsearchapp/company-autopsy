@@ -55,7 +55,7 @@ For a saved [submissions JSON file](https://www.sec.gov/search-filings/edgar-app
 | `--since DATE`, `--through DATE` | Inclusive filing date window. All dates use YYYY-MM-DD. |
 | `--crossing DATE` | Keep rows where report date ≤ DATE < filing date. This deliberately looks forward. |
 | `--order filed`, `--order report` | Earliest first. Missing report dates sort last. Ties use filing date then accession. |
-| `--item CODE` | Exact match, retaining other items from the same filing. |
+| `--item CODE` | Exact match, retaining other items from the same filing. A warning counts filings that use the number from before or after August 23, 2004. |
 | `--history` | Include older submissions files in live mode. With a date option, only those that can match. |
 | `--json` | One JSON object on stdout. Errors go to stderr as JSON. |
 
@@ -66,7 +66,7 @@ JSON schema version 1 includes entity, mode, filters, counts, warnings, coverage
 ## What the dates can tell you
 
 - Only 8-K and 8-K/A metadata are included. The default loads recent submissions. Check `olderFilesOmitted` before interpreting a gap. It counts unread files that can hold filings in your dates. `olderFilesOutsideDates` counts the rest. Even a full run covers only what EDGAR supplies for this CIK.
-- A [Form 8-K](https://www.sec.gov/files/form8-k.pdf) can cover several events. Its report date need not apply to each item. Missing dates stay unknown. Item labels are reading aids. Legacy and unrecognized codes stay visible.
+- A [Form 8-K](https://www.sec.gov/files/form8-k.pdf) can cover several events. Its report date need not apply to each item. Missing dates stay unknown. Item labels are reading aids. Filings before August 23, 2004 use other numbers, such as 5 for today's 8.01. Their labels follow [the SEC's table](https://www.sec.gov/submit-filings/filer-support-resources/how-do-i-guides/understand-automated-conformance-rules-edgar-data-fields). Unrecognized codes stay visible.
 - The filing date filter operates on today's metadata. It cannot reconstruct an earlier database, tell you the first time news broke or measure filing compliance. The displayed company name can also change.
 - Each accession stays separate. Read the linked documents before connecting an amendment to an original, identifying a transaction or drawing conclusions about causes. Company Autopsy makes no assessment of business health.
 

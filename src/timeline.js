@@ -35,6 +35,30 @@ const topics = new Map(Object.entries({
   '9.01': 'Financial statements or exhibits'
 }))
 
+// Filings before August 23, 2004 use other numbers. The SEC pairs each with today's item:
+// https://www.sec.gov/submit-filings/filer-support-resources/how-do-i-guides/understand-automated-conformance-rules-edgar-data-fields
+const renumbered = '2004-08-23'
+const oldItems = new Map(Object.entries({
+  1: ['5.01', 'Change in control'],
+  2: ['2.01', 'Acquisition or disposition of assets'],
+  3: ['1.03', 'Bankruptcy or receivership'],
+  4: ['4.01', 'Change of accountant'],
+  5: ['8.01', 'Other events'],
+  6: ['5.02', 'Resignation of directors'],
+  7: ['9.01', 'Financial statements or exhibits'],
+  8: ['5.03', 'Change in fiscal year'],
+  9: ['7.01', 'Regulation FD disclosure'],
+  10: ['5.05', 'Code of ethics change or waiver'],
+  11: ['5.04', 'Trading suspension under employee benefit plans'],
+  12: ['2.02', 'Operating results or financial condition']
+}))
+function oldItem(code, filed) {
+  if (filed >= renumbered) return []
+  // Item 9 had another subject until Regulation FD took effect.
+  if (code === '9' && filed < '2000-10-23') return [code, 'Equity sale under Regulation S']
+  return oldItems.get(code) ?? []
+}
+
 export function day(s) {
   if (typeof s !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(s)) return false
   const time = Date.parse(s)
@@ -59,12 +83,13 @@ export function mayMatch(file, { since, through, crossing }) {
   return !((since && end < since) || (crossing && end <= crossing) || (through && file.filingFrom > through))
 }
 
-function parseItems(value) {
+function parseItems(value, filed) {
   if (typeof value !== 'string') throw Error('Missing items field.')
   if (!value.trim()) return []
   const codes = [...new Set(value.split(',').map(s => s.trim()))]
   if (!codes.every(validItem)) throw Error('Unexpected item format. Inspect the source.')
-  return codes.map(code => ({ code, topic: topics.get(code) ?? 'Read filing for topic' }))
+  return codes.map(code =>
+    ({ code, topic: oldItem(code, filed)[1] ?? topics.get(code) ?? 'Read filing for topic' }))
 }
 
 function rows({ data, source }, id, demo) {
@@ -85,7 +110,7 @@ function rows({ data, source }, id, demo) {
     results.push({
       form, accession, filed, report,
       daysApart: report ? (Date.parse(filed) - Date.parse(report)) / 86400000 : null,
-      items: parseItems(data.items[i]),
+      items: parseItems(data.items[i], filed),
       source, row: i, url: demo ? null : 'https://www.sec.gov/Archives/edgar/data/' + path
     })
   }
@@ -105,19 +130,28 @@ export function build({ root, parts, mode }, filters = {}) {
   if (mode === 'file') warnings.push('Local data. Verify the entity and accessions against EDGAR.')
   const seen = new Set()
   const entries = []
+  const subject = oldItems.get(item)?.[0] ?? item
+  const renamed = []
   for (const part of parts) {
     for (const row of rows(part, id, mode === 'demo')) {
       if (seen.has(row.accession)) throw Error('Duplicate accession. Check source overlap.')
       seen.add(row.accession)
       if ((since && row.filed < since) || (through && row.filed > through)) continue
       if (crossing && (!row.report || row.report > crossing || row.filed <= crossing)) continue
-      if (item && !row.items.some(t => t.code === item)) continue
+      if (item && !row.items.some(t => t.code === item)) {
+        const same = row.items.find(t => (oldItem(t.code, row.filed)[0] ?? t.code) === subject)
+        if (same) renamed.push(same.code)
+        continue
+      }
       entries.push(row)
     }
   }
   const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
   entries.sort((a, b) => compare(a[order] ?? '~', b[order] ?? '~') ||
     compare(a.filed, b.filed) || compare(a.accession, b.accession))
+  if (renamed.length)
+    warnings.push(renamed.length + ' filing(s) ' + (oldItems.has(item) ? 'since' : 'before') +
+      ' August 23, 2004 have this subject under item ' + renamed[0] + '. Repeat with --item ' + renamed[0] + '.')
   if (!entries.length) warnings.push('No matching filings in the loaded data. Events may still have occurred.')
   if (entries.some(e => !e.report)) warnings.push('Missing report dates sort last in report order.')
   if (entries.some(e => e.daysApart < 0)) warnings.push('A report date follows its filing date. Inspect the filing.')
