@@ -17,8 +17,9 @@ async function bytes(stream) {
 
 function decode(buffer, source) {
   const sha256 = createHash('sha256').update(buffer).digest('hex')
+  const encoding = buffer[0] === 0xff && buffer[1] === 0xfe ? 'utf-16le' : 'utf-8'
   try {
-    return { data: JSON.parse(buffer.toString('utf8')), source, sha256 }
+    return { data: JSON.parse(new TextDecoder(encoding).decode(buffer)), source, sha256 }
   } catch {
     throw Error('Expected a JSON submissions file.')
   }
