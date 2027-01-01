@@ -75,7 +75,7 @@ export async function find(query, request = fetch) {
 
   const warnings = []
   if (!companies.length)
-    warnings.push('No company found. Try fewer words or a former name. ' +
+    warnings.push('No company found. Try fewer words, other spaces such as J C Penney for JCPenney, or a former name. ' +
       'EDGAR full-text search at https://www.sec.gov/edgar/search/ knows some companies that this search leaves out.')
   const more = Math.max(companies.length - 20, 0)
   if (found.size >= 100) warnings.push('EDGAR returns no more than 100 companies. Add a word of the name if the right one is missing.')
