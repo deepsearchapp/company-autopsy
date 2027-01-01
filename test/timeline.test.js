@@ -84,6 +84,14 @@ test('an item search counts filings that use the other number for its subject', 
   assert.deepEqual(hint(old('1998-06-24', '9'), { item: '7.01' }), [])
   assert.equal(hint(old('2001-06-24', '9'), { item: '7.01' }).length, 1)
 })
+test('a company that files Form 6-K instead is not shown as silent', () => {
+  const foreign = edit(a => { a.form = ['6-K', '6-K/A', '20-F', '6-K', '6-K'] })
+  const hint = filters => build(foreign, filters).warnings.filter(w => /6-K/.test(w)).join()
+  assert.match(hint(), /^4 Form 6-K filing/)
+  assert.match(hint({ since: '2025-05-01', through: '2025-05-06' }), /^2 Form 6-K/)
+  assert.equal(hint({ since: '2026-01-01' }), '')
+  assert.ok(!build(demo).warnings.some(w => /6-K/.test(w)))
+})
 test('missing report dates sort last and cannot match a crossing', () => {
   const input = edit(a => { a.reportDate[4] = '' })
   assert.equal(build(input, { order: 'report' }).entries.at(-1).daysApart, null)

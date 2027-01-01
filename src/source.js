@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { cik, mayMatch } from './timeline.js'
 
 const limit = 16 * 1024 * 1024
-async function bytes(stream) {
+export async function bytes(stream) {
   const chunks = []
   let total = 0
   for await (const chunk of stream) {
@@ -25,23 +25,32 @@ function decode(buffer, source) {
   }
 }
 
+// One answer from the SEC. If its server has a problem, a second request often works.
+export async function get(url, request = fetch, seconds = 15, tries = 2) {
+  const agent = process.env.SEC_USER_AGENT
+  if (!agent || !/^[ -~]{1,180}$/.test(agent) || !/\S+@\S+\.\S+/.test(agent))
+    throw Error('Set SEC_USER_AGENT to your organization and public contact email.')
+  const res = await request(url, {
+    headers: { 'User-Agent': agent }, redirect: 'error', signal: AbortSignal.timeout(seconds * 1000)
+  }).catch(error => {
+    // Node.js only says "fetch failed". The reason is behind it, such as a proxy that blocks the site.
+    while (error.cause) error = error.cause
+    throw Error('Could not reach ' + new URL(url).host + ': ' + (error.message || error.code))
+  })
+  if (res.ok) return res.body
+  await res.body?.cancel()
+  if (res.status < 500) throw Error('SEC HTTP ' + res.status + '. Check the CIK or link and the access policy before retrying.')
+  if (tries < 2) throw Error('SEC HTTP ' + res.status + '. Its server has a problem. Try again in a few minutes.')
+  await wait(1000)
+  return get(url, request, seconds, tries - 1)
+}
+
 export async function load(mode, arg, history, request = fetch, filters = {}) {
   const live = mode === 'sec'
   const id = live ? cik(arg) : null
-  const agent = process.env.SEC_USER_AGENT
-  if (live && (!agent || !/^[ -~]{1,180}$/.test(agent) || !/\S+@\S+\.\S+/.test(agent)))
-    throw Error('Set SEC_USER_AGENT to your organization and public contact email.')
-  async function get(file) {
+  async function submissions(file) {
     const url = 'https://data.sec.gov/submissions/' + file
-    const res = await request(url, {
-      headers: { 'User-Agent': agent }, redirect: 'error', signal: AbortSignal.timeout(15000)
-    }).catch(error => {
-      // Node.js only says "fetch failed". The reason is behind it, such as a proxy that blocks the site.
-      while (error.cause) error = error.cause
-      throw Error('Could not reach data.sec.gov: ' + (error.message || error.code))
-    })
-    if (!res.ok) throw Error('SEC HTTP ' + res.status + '. Check the CIK and access policy before retrying.')
-    return { ...decode(await bytes(res.body), url), fetchedAt: new Date().toISOString() }
+    return { ...decode(await bytes(await get(url, request)), url), fetchedAt: new Date().toISOString() }
   }
   async function local() {
     const demo = mode === 'demo'
@@ -54,7 +63,7 @@ export async function load(mode, arg, history, request = fetch, filters = {}) {
       await handle.close()
     }
   }
-  const first = live ? await get('CIK' + id + '.json') : await local()
+  const first = live ? await submissions('CIK' + id + '.json') : await local()
   const root = first.data
   if (!root?.filings?.recent || !Array.isArray(root.filings.files))
     throw Error('Expected an SEC submissions object with filings.recent and filings.files.')
@@ -68,7 +77,7 @@ export async function load(mode, arg, history, request = fetch, filters = {}) {
       if (typeof file?.name !== 'string' || !file.name.startsWith('CIK' + id + '-') ||
         !/^CIK\d{10}-submissions-\d{3}\.json$/.test(file.name)) throw Error('Unexpected SEC archive name.')
       await wait(350)
-      parts.push(await get(file.name))
+      parts.push(await submissions(file.name))
     }
   }
   if (mode === 'file' && root.fictional === true) mode = 'demo'
