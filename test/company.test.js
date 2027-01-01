@@ -38,6 +38,14 @@ test('a single company has another form in the answer, and its ticker is added',
   const { companies } = await find('pulley & rope', answers(xml))
   assert.deepEqual(companies, [{ cik: '0000000008', name: 'CRANE & HOOK INC', tickers: ['HOOK'], state: 'OR', formerNames: [{ name: 'PULLEY & ROPE CO', until: '2019-08-05' }] }])
 })
+test('a former name that differs only in capitals or punctuation is left out', async () => {
+  const names = ['2026-11-30 Crane & Hook, Inc.', '2020-01-02 PULLEY.COM, INC', '2006-02-02 PULLEY COM INC', '2001-01-02 CRANE & HOOK INC']
+  const xml = feed('<company-info><cik>0000000008</cik><conformed-name>CRANE &amp; HOOK, INC.</conformed-name><formerly-names count="4"><names>' +
+    names.map(name => '<date>' + name.slice(0, 10) + '</date><name>' + name.slice(11).replace('&', '&amp;amp;') + '</name>').join('') +
+    '</names></formerly-names></company-info>')
+  const { companies } = await find('hook', answers(xml))
+  assert.deepEqual(companies[0].formerNames.map(({ name }) => name), ['PULLEY.COM, INC', 'CRANE & HOOK INC'])
+})
 test('spelling, word order and tickers', async () => {
   const found = async query => names(await find(query, answers(feed())))
   for (const query of ['hook', 'HOOK', 'Crane', 'crane&hook', 'Crane and Hook', 'Cräne & Hook', 'CRANE & HOOK INC /DE/']) assert.deepEqual(await found(query), ['Crane & Hook Inc.'], query)

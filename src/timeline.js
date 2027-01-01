@@ -75,6 +75,16 @@ export function validItem(x) {
   return typeof x === 'string' && /^\d{1,2}(?:\.\d{2})?$/.test(x)
 }
 
+// "10k" and "DEF14A" mean 10-K and DEF 14A. Each form stands for its amendments, too.
+const plain = form => form.replace(/[ -]/g, '')
+export function forms(value) {
+  const list = value.toUpperCase().split(',').map(form => form.trim())
+  if (list.length > 20 || !list.every(form => /^[A-Z0-9][A-Z0-9 /.-]{0,19}$/.test(form)))
+    throw Error('Expected one or more forms such as 10-K,10-Q.')
+  return list
+}
+const isOne = (form, wanted) => wanted.some(name => [plain(name), plain(name) + '/A'].includes(plain(form)))
+
 // SEC lists the filing dates each older file covers. A listed end can be a day
 // early, so allow a week.
 export function mayMatch(file, { since, through, crossing }) {
@@ -92,25 +102,26 @@ function parseItems(value, filed) {
     ({ code, topic: oldItem(code, filed)[1] ?? topics.get(code) ?? 'Read filing for topic' }))
 }
 
-function rows({ data, source }, id, demo) {
+function rows({ data, source }, id, demo, wanted) {
   const fields = ['form', 'filingDate', 'reportDate', 'items', 'accessionNumber']
   if (!fields.every(k => Array.isArray(data?.[k]) && data[k].length === data.form.length))
     throw Error('Expected aligned SEC submission columns.')
   const results = []
   for (const [i, form] of data.form.entries()) {
     if (typeof form !== 'string' || !form.trim()) throw Error('Missing form type.')
-    if (form !== '8-K' && form !== '8-K/A') continue
+    if (!isOne(form, wanted)) continue
     const filed = data.filingDate[i]
     const report = data.reportDate[i] === '' ? null : data.reportDate[i]
     const accession = data.accessionNumber[i]
-    if (!day(filed) || (report !== null && !day(report))) throw Error('Invalid 8-K date.')
+    if (!day(filed) || (report !== null && !day(report))) throw Error('Invalid date of a Form ' + form + '.')
     if (typeof accession !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(accession))
       throw Error('Invalid accession number.')
     const path = Number(id) + '/' + accession.replaceAll('-', '') + '/' + accession + '-index.html'
     results.push({
       form, accession, filed, report,
       daysApart: report ? (Date.parse(filed) - Date.parse(report)) / 86400000 : null,
-      items: parseItems(data.items[i], filed),
+      // Only current reports name their subjects by number.
+      items: /^8-K/.test(form) ? parseItems(data.items[i], filed) : [],
       source, row: i, url: demo ? null : 'https://www.sec.gov/Archives/edgar/data/' + path
     })
   }
@@ -121,7 +132,8 @@ export function build({ root, parts, mode }, filters = {}) {
   const id = cik(root.cik)
   if (typeof root.name !== 'string' || !root.name.trim()) throw Error('Missing entity name.')
   const name = root.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
-  const { since = null, through = null, crossing = null, item = null, order = 'filed' } = filters
+  const { since = null, through = null, crossing = null, item = null, order = 'filed', form = '8-K' } = filters
+  const wanted = forms(form)
   const warnings = []
   const unread = root.filings.files.filter(f => !parts.some(p => p.source.endsWith('/' + f?.name)))
   const remaining = unread.filter(f => mayMatch(f, filters)).length
@@ -133,7 +145,7 @@ export function build({ root, parts, mode }, filters = {}) {
   const subject = oldItems.get(item)?.[0] ?? item
   const renamed = []
   for (const part of parts) {
-    for (const row of rows(part, id, mode === 'demo')) {
+    for (const row of rows(part, id, mode === 'demo', wanted)) {
       if (seen.has(row.accession)) throw Error('Duplicate accession. Check source overlap.')
       seen.add(row.accession)
       if ((since && row.filed < since) || (through && row.filed > through)) continue
@@ -153,19 +165,31 @@ export function build({ root, parts, mode }, filters = {}) {
     warnings.push(renamed.length + ' filing(s) ' + (oldItems.has(item) ? 'since' : 'before') +
       ' August 23, 2004 have this subject under item ' + renamed[0] + '. Repeat with --item ' + renamed[0] + '.')
   if (!entries.length) warnings.push('No matching filings in the loaded data. Events may still have occurred.')
-  const foreign = parts.flatMap(({ data }) => data.form.filter((form, i) => /^6-K(\/A)?$/.test(form) &&
-    !(since && data.filingDate[i] < since) && !(through && data.filingDate[i] > through))).length
-  if (foreign) warnings.push(foreign + ' Form 6-K filing(s) are not shown. Foreign companies report events on that form.')
+  const others = new Map()
+  for (const { data } of parts) {
+    for (const [i, name] of data.form.entries()) {
+      const date = data.filingDate[i], kind = name.replace(/\/A$/, '')
+      if (!isOne(name, wanted) && !(since && date < since) && !(through && date > through))
+        others.set(kind, (others.get(kind) ?? 0) + 1)
+    }
+  }
+  if (others.has('6-K') && isOne('8-K', wanted))
+    warnings.push(others.get('6-K') + ' Form 6-K filing(s) are not shown. ' +
+      'Foreign companies report events on that form. Add --form 6-K to list them.')
+  else if (others.size && !seen.size)
+    warnings.push('None of the filings is a Form ' + wanted.join(' or ') + '. The most frequent forms are ' +
+      [...others].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([kind]) => kind).join(', ') + '.')
   if (entries.some(e => !e.report)) warnings.push('Missing report dates sort last in report order.')
-  if (entries.some(e => e.daysApart < 0)) warnings.push('A report date follows its filing date. Inspect the filing.')
+  // A proxy statement is filed before the meeting that its report date names.
+  if (entries.some(e => e.daysApart < 0 && !/14[AC]/.test(e.form))) warnings.push('A report date follows its filing date. Inspect the filing.')
   return {
     schemaVersion: 1, mode, entity: { cik: id, name },
-    filters: { since, through, crossing, item, order },
+    filters: { since, through, crossing, item, order, form: wanted },
     coverage: {
       olderFilesOmitted: remaining, olderFilesOutsideDates: unread.length - remaining,
       sources: parts.map(({ data, ...meta }) => meta)
     },
-    counts: { filings: entries.length, amendments: entries.filter(e => e.form === '8-K/A').length },
+    counts: { filings: entries.length, amendments: entries.filter(e => e.form.endsWith('/A')).length },
     warnings, entries
   }
 }
@@ -180,6 +204,7 @@ export function render(result) {
     ...(filters.since || filters.through
       ? ['Filing window  ' + (filters.since ?? 'earliest loaded') + ' to ' + (filters.through ?? 'latest loaded')]
       : []),
+    ...(filters.form.join() === '8-K' ? [] : ['Form ' + filters.form.join(', ')]),
     ...(filters.item ? ['Item ' + filters.item] : []),
     ...(filters.crossing ? ['Report on or before ' + filters.crossing + ', filed later'] : []),
     ...warnings.map(s => '! ' + s), ''
@@ -187,7 +212,7 @@ export function render(result) {
   for (const e of entries) {
     lines.push('Filed ' + e.filed + '    Report ' + (e.report ?? 'unknown') +
       (e.report ? '    ' + e.daysApart + 'd' : '') + '    ' + e.form)
-    if (!e.items.length) lines.push('  No items listed')
+    if (!e.items.length && /^8-K/.test(e.form)) lines.push('  No items listed')
     for (const t of e.items) lines.push('  ' + t.code + '  ' + t.topic)
     lines.push('  ' + (e.url ?? 'demo row ' + e.row), '')
   }

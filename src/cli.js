@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { find, renderCompanies } from './company.js'
 import { read, renderFiling } from './filing.js'
 import { load } from './source.js'
-import { build, day, render, validItem } from './timeline.js'
+import { build, day, forms, render, validItem } from './timeline.js'
 
 const help = `company-autopsy — trace a company's SEC current reports
 
@@ -22,13 +22,14 @@ find, sec and read ask the SEC and require SEC_USER_AGENT.
   --crossing YYYY-MM-DD   report on/before this day, filed after it
   --order filed|report    sort oldest first (default filed)
   --item 2.01             require an exact item code
+  --form 10-K,10-Q        list these forms instead of 8-K
   --history               include up to 12 older SEC files (sec only)
   --exhibit 99.1          show this exhibit instead of the form (read only)
   --json                  machine-readable output
   --version               print the version
   --help                  show this guide`
 
-const filters = ['since', 'through', 'crossing', 'order', 'item']
+const filters = ['since', 'through', 'crossing', 'order', 'item', 'form']
 const takes = { demo: filters, file: filters, find: [], sec: [...filters, 'history'], read: ['exhibit'] }
 
 function args() {
@@ -56,6 +57,8 @@ function args() {
   if (values.since > values.through) throw Error('--since must not follow --through.')
   if ('order' in values && !['filed', 'report'].includes(values.order)) throw Error('Order by filed or report.')
   if ('item' in values && !validItem(values.item)) throw Error('Expected one item code such as 2.01.')
+  if ('form' in values && !forms(values.form).some(form => /^8-?K/.test(form)) && 'item' in values)
+    throw Error('--item works only with Form 8-K.')
   return { mode, arg, values }
 }
 

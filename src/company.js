@@ -17,9 +17,10 @@ function registered(xml) {
     const [info] = part.split('</company-info>')
     const [former = ''] = info.match(/<formerly-names[^]*?<\/formerly-names>/) ?? []
     const field = name => clean(info.replace(former, '').match('<' + name + '>([^<]*)<')?.[1] ?? '') || null
+    const name = field('conformed-name') ?? field('name')
     return {
       cik: field('cik'),
-      name: field('conformed-name') ?? field('name'),
+      name,
       state: field('state-location') ?? field('state'),
       // Industry 6189 means a trust behind loans or credit cards. Some banks and car makers have hundreds of them.
       isTrust: (field('assigned-sic') ?? field('sic')) === '6189',
@@ -28,6 +29,8 @@ function registered(xml) {
       )].map(([, day, name, sameName, lastDay]) =>
         ({ name: clean(name ?? sameName), until: day ?? (Date.parse(lastDay) ? new Date(lastDay).toISOString().slice(0, 10) : null) }))
         .sort((a, b) => (a.until ?? '') < (b.until ?? '') ? 1 : -1)
+        // EDGAR also counts a change from Peloton Interactive, Inc. to PELOTON INTERACTIVE, INC. as a new name.
+        .filter((old, i, all) => letters(old.name) !== letters(all[i - 1]?.name ?? name ?? ''))
     }
   })
 }

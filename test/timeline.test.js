@@ -92,6 +92,33 @@ test('a company that files Form 6-K instead is not shown as silent', () => {
   assert.equal(hint({ since: '2026-01-01' }), '')
   assert.ok(!build(demo).warnings.some(w => /6-K/.test(w)))
 })
+test('other forms are listed on request, with their amendments and without items', () => {
+  const input = edit(a => {
+    a.form = ['10-K/A', 'DEF 14A', '10-Q', '8-K', '10-K']
+    a.reportDate[1] = '2099-01-01'
+    // Other forms use this column for codes of their own.
+    a.items[0] = '06b'
+  })
+  const list = form => build(input, { form })
+  assert.deepEqual(list('10-K').entries.map(e => e.form), ['10-K', '10-K/A'])
+  assert.deepEqual(list('10-K').entries.map(e => e.items), [[], []])
+  assert.deepEqual(list('10-K').counts, { filings: 2, amendments: 1 })
+  assert.deepEqual(list('10-K/A').entries.map(e => e.form), ['10-K/A'])
+  assert.equal(list('10k, 10q,def14a').counts.filings, 4)
+  assert.deepEqual(list('10k, 10q').filters.form, ['10K', '10Q'])
+  assert.deepEqual(build(input).entries.map(e => e.form), ['8-K'])
+  // The report date of a proxy statement is the day of the meeting.
+  assert.ok(!list('DEF 14A').warnings.some(w => /follows/.test(w)))
+  assert.match(list('20-F').warnings.join(), /None of the filings is a Form 20-F\. The most frequent forms are 10-K, /)
+  assert.ok(!list('10-K').warnings.some(w => /None of/.test(w)))
+})
+test('the hint about Form 6-K ends when it is listed', () => {
+  const foreign = edit(a => { a.form = ['6-K', '6-K/A', '20-F', '6-K', '6-K'] })
+  assert.match(build(foreign).warnings.join(), /Add --form 6-K to list them/)
+  assert.equal(build(foreign, { form: '6-K' }).counts.filings, 4)
+  for (const form of ['6-K', '20-F', '8-K,6-K'])
+    assert.ok(!build(foreign, { form }).warnings.some(w => /6-K/.test(w)))
+})
 test('missing report dates sort last and cannot match a crossing', () => {
   const input = edit(a => { a.reportDate[4] = '' })
   assert.equal(build(input, { order: 'report' }).entries.at(-1).daysApart, null)
@@ -136,7 +163,8 @@ test('a file that Windows PowerShell saved is read', t => {
 })
 test('usage errors keep stdout empty', () => {
   for (const args of [['--order','date'], ['--since','2023-02-29'], ['--item','1.1'],
-    ['--through','2023-01-01','--since','2024-01-01'], ['--history'], ['--unknown'], ['--json']]) {
+    ['--through','2023-01-01','--since','2024-01-01'], ['--history'], ['--unknown'], ['--json'],
+    ['--form','8-K,'], ['--form','10-K;'], ['--form','10-K','--item','2.01']]) {
     const x = run('demo', ...args, '--json')
     assert.equal(x.status, 2)
     assert.equal(x.stdout, '')
