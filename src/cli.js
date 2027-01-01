@@ -64,3 +64,5 @@ try {
   console.error(process.argv.includes('--json') ? JSON.stringify({ error: message, exit }) : message)
   process.exitCode = exit
 }
+// A proxy can keep the connection of a request that timed out for minutes, and Node.js would wait for that.
+process.stdout.write('', () => process.exit())
