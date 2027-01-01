@@ -153,6 +153,9 @@ export function build({ root, parts, mode }, filters = {}) {
     warnings.push(renamed.length + ' filing(s) ' + (oldItems.has(item) ? 'since' : 'before') +
       ' August 23, 2004 have this subject under item ' + renamed[0] + '. Repeat with --item ' + renamed[0] + '.')
   if (!entries.length) warnings.push('No matching filings in the loaded data. Events may still have occurred.')
+  const foreign = parts.flatMap(({ data }) => data.form.filter((form, i) => /^6-K(\/A)?$/.test(form) &&
+    !(since && data.filingDate[i] < since) && !(through && data.filingDate[i] > through))).length
+  if (foreign) warnings.push(foreign + ' Form 6-K filing(s) are not shown. Foreign companies report events on that form.')
   if (entries.some(e => !e.report)) warnings.push('Missing report dates sort last in report order.')
   if (entries.some(e => e.daysApart < 0)) warnings.push('A report date follows its filing date. Inspect the filing.')
   return {
