@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -114,6 +116,15 @@ test('offline CLI, JSON and local fictional input', () => {
   assert.equal(result.counts.filings, 2)
   assert.ok(result.entries.every(e => !e.url))
   assert.match(result.coverage.sources[0].sha256, /^[0-9a-f]{64}$/)
+})
+test('a file that Windows PowerShell saved is read', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'company-autopsy-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const file = join(dir, 'submissions.json')
+  for (const encoding of ['utf8', 'utf16le']) {
+    writeFileSync(file, '\ufeff' + readFileSync('examples/demo.json', 'utf8'), encoding)
+    assert.match(run('file', file).stdout, /Switchyard/)
+  }
 })
 test('usage errors keep stdout empty', () => {
   for (const args of [['--order','date'], ['--since','2023-02-29'], ['--item','1.1'],
