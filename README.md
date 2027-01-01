@@ -51,14 +51,13 @@ node src/cli.js read https://www.sec.gov/Archives/edgar/data/886158/000119312523
             until 2026-08-14  BED BATH & BEYOND, INC.
             until 2025-08-22  BEYOND, INC.
             until 2023-11-03  OVERSTOCK.COM, INC
-            until 2006-02-02  OVERSTOCK COM INC
 0000886158  20230930-DK-Butterfly-1, Inc.  NJ
             until 2023-09-20  BED BATH & BEYOND INC
 ```
 
 - **`find`** gives the number the SEC uses for a company, its Central Index Key (CIK). It knows tickers, current names and the names companies had before, also of companies that no longer exist. Check the names and dates before you go on. The SEC's own search leaves out some companies. If yours is missing, look at [EDGAR](https://www.sec.gov/edgar/search/).
-- **`sec`** lists the filings. Large companies need `--history` or a start date for older ones, as in `sec 19617 --history --since 2025-06-01` for JPMorgan.
-- **`read`** shows the text of one filing and lists its exhibits. The news is often in a press release, so read that too, with `--exhibit 99.1`. Pictures and PDFs have no text. Open those in a browser.
+- **`sec`** lists the 8-K filings. Large companies need `--history` or a start date for older ones, as in `sec 19617 --history --since 2025-06-01` for JPMorgan. Add `--form 10-K,10-Q` for annual and quarterly reports instead, or `--form 6-K` for a foreign company, as in `sec 1639920 --form 6-K` for Spotify.
+- **`read`** shows the text of one filing of any form and lists its exhibits. The news is often in a press release, so read that too, with `--exhibit 99.1`. The filing says which number it has. Pictures and PDFs have no text. Open those in a browser.
 
 These three ask the SEC and nobody else. `find` and `read` use www.sec.gov, and `sec` uses data.sec.gov. They send the name, number or link you give and your user agent, through the proxy in `HTTPS_PROXY` if there is one. If a cloud session limits network access, allow both sites first. The SEC can see your IP. No telemetry, account or paid service. Follow the [SEC access policy](https://www.sec.gov/os/accessing-edgar-data). Run queries sequentially.
 
@@ -74,19 +73,20 @@ For a saved [submissions JSON file](https://www.sec.gov/search-filings/edgar-app
 | `--crossing DATE` | Keep rows where report date ≤ DATE < filing date. This deliberately looks forward. |
 | `--order filed`, `--order report` | Earliest first. Missing report dates sort last. Ties use filing date then accession. |
 | `--item CODE` | Exact match, retaining other items from the same filing. A warning counts filings that use the number from before or after August 23, 2004. |
+| `--form 10-K,10-Q` | List these forms instead of 8-K, each with its amendments. `10k` works, too. Only 8-K filings have items. |
 | `--history` | Include older submissions files in live mode. With a date option, only those that can match. |
 | `--exhibit 99.1` | For `read`. Show this exhibit instead of the form. `--exhibit 99` shows all whose number starts with 99. |
 | `--json` | One JSON object on stdout. Errors go to stderr as JSON. |
 
 Filters combine. Exit 0 includes empty results. Exit 1 means input or retrieval failed. Exit 2 means incorrect usage. Run `node src/cli.js --help` for syntax and `npm test` for offline tests.
 
-JSON schema version 1 of a timeline includes entity, mode, filters, counts, warnings, coverage and entries. Each entry has its accession, form, dates, signed calendar-day difference, items, filing index URL and zero-based source row. Match its source to `coverage.sources` for a SHA-256 of the input bytes and, for live data, retrieval time. In the root file, rows index `filings.recent`. In older files they index the top-level columns. A digest identifies the bytes you used. Save the source separately for replay.
+JSON schema version 1 of a timeline includes entity, mode, filters, counts, warnings, coverage and entries. Each entry has its accession, form, dates, signed calendar-day difference, items, filing index URL and zero-based source row. `items` is empty for other forms than 8-K. Match its source to `coverage.sources` for a SHA-256 of the input bytes and, for live data, retrieval time. In the root file, rows index `filings.recent`. In older files they index the top-level columns. A digest identifies the bytes you used. Save the source separately for replay.
 
 `find` returns up to 20 `companies` with `cik`, `name`, `tickers`, `state` (EDGAR's code for the state or country) and `formerNames`, each with the day `until` which it was used. `more` counts the companies that were left out. If only the list of tickers has the company, `state` and `formerNames` are null, which means unknown. `read` returns entity, form, accession, filed, report, url and `documents`. Each document has its type, description, url and number of characters. Those you asked for also have their `text`.
 
 ## What the dates can tell you
 
-- Only Forms 8-K and 8-K/A are listed. Most foreign companies report events on Form 6-K instead. A warning counts those. The default loads recent submissions. Check `olderFilesOmitted` before interpreting a gap. It counts unread files that can hold filings in your dates. `olderFilesOutsideDates` counts the rest. Even a full run covers only what EDGAR supplies for this CIK.
+- Without `--form`, only Forms 8-K and 8-K/A are listed. Most foreign companies report events on Form 6-K instead. A warning counts those. The report date of an annual or quarterly report is the end of its period, and that of a proxy statement is the day of the meeting. The default loads recent submissions. Check `olderFilesOmitted` before interpreting a gap. It counts unread files that can hold filings in your dates. `olderFilesOutsideDates` counts the rest. Even a full run covers only what EDGAR supplies for this CIK.
 - A [Form 8-K](https://www.sec.gov/files/form8-k.pdf) can cover several events. Its report date need not apply to each item. Missing dates stay unknown. Item labels are reading aids. Filings before August 23, 2004 use other numbers, such as 5 for today's 8.01. Their labels follow [the SEC's table](https://www.sec.gov/submit-filings/filer-support-resources/how-do-i-guides/understand-automated-conformance-rules-edgar-data-fields). Unrecognized codes stay visible.
 - The filing date filter operates on today's metadata. It cannot reconstruct an earlier database, tell you the first time news broke or measure filing compliance. The displayed company name can also change.
 - Each accession stays separate. Read the linked documents before connecting an amendment to an original, identifying a transaction or drawing conclusions about causes. Company Autopsy makes no assessment of business health.
