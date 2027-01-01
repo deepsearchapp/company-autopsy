@@ -35,6 +35,10 @@ export async function load(mode, arg, history, request = fetch, filters = {}) {
     const url = 'https://data.sec.gov/submissions/' + file
     const res = await request(url, {
       headers: { 'User-Agent': agent }, redirect: 'error', signal: AbortSignal.timeout(15000)
+    }).catch(error => {
+      // Node.js only says "fetch failed". The reason is behind it, such as a proxy that blocks the site.
+      while (error.cause) error = error.cause
+      throw Error('Could not reach data.sec.gov: ' + (error.message || error.code))
     })
     if (!res.ok) throw Error('SEC HTTP ' + res.status + '. Check the CIK and access policy before retrying.')
     return { ...decode(await bytes(res.body), url), fetchedAt: new Date().toISOString() }
