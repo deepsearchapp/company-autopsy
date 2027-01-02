@@ -76,14 +76,15 @@ export function validItem(x) {
 }
 
 // "10k" and "DEF14A" mean 10-K and DEF 14A. Each form stands for its amendments, too.
-const plain = form => form.replace(/[ -]/g, '')
+export const plain = form => form.replace(/[ -]/g, '')
 export function forms(value) {
   const list = value.toUpperCase().split(',').map(form => form.trim())
   if (list.length > 20 || !list.every(form => /^[A-Z0-9][A-Z0-9 /.-]{0,19}$/.test(form)))
     throw Error('Expected one or more forms such as 10-K,10-Q.')
   return list
 }
-const isOne = (form, wanted) => wanted.some(name => [plain(name), plain(name) + '/A'].includes(plain(form)))
+export const isOne = (form, wanted) =>
+  wanted.some(name => name === 'ALL' || [plain(name), plain(name) + '/A'].includes(plain(form)))
 
 // SEC lists the filing dates each older file covers. A listed end can be a day
 // early, so allow a week.
@@ -204,7 +205,7 @@ export function render(result) {
     ...(filters.since || filters.through
       ? ['Filing window  ' + (filters.since ?? 'earliest loaded') + ' to ' + (filters.through ?? 'latest loaded')]
       : []),
-    ...(filters.form.join() === '8-K' ? [] : ['Form ' + filters.form.join(', ')]),
+    ...(filters.form.join() === '8-K' ? [] : [filters.form.includes('ALL') ? 'All forms' : 'Form ' + filters.form.join(', ')]),
     ...(filters.item ? ['Item ' + filters.item] : []),
     ...(filters.crossing ? ['Report on or before ' + filters.crossing + ', filed later'] : []),
     ...warnings.map(s => '! ' + s), ''
