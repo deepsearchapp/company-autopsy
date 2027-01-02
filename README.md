@@ -11,7 +11,7 @@ By [DeepSearch](https://deepsearch.app) · [Agent instructions](SKILL.md) · [MI
 ## Try it offline
 
 ```sh
-git clone --depth 1 --branch v1.3.0 https://github.com/deepsearchapp/company-autopsy.git
+git clone --depth 1 --branch v1.4.0 https://github.com/deepsearchapp/company-autopsy.git
 cd company-autopsy
 node src/cli.js demo --crossing 2025-05-01
 ```
