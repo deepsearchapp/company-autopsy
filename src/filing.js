@@ -84,7 +84,8 @@ function paragraphs(text, words) {
 
 // One filing with its exhibits. EDGAR keeps them together in a text file that exists for every year.
 export async function read(link, exhibit, request = fetch, words) {
-  const [, cik, first, year, last] = /\/edgar\/data\/(\d{1,10})\/(\d{10})-?(\d\d)-?(\d{6})/.exec(link) ?? []
+  const [, cik, first, year, last, file] =
+    /\/edgar\/data\/(\d{1,10})\/(\d{10})-?(\d\d)-?(\d{6})(?:\/([^/?#&]+))?/.exec(link) ?? []
   if (!cik) throw Error('Expected the link of a filing as the timeline shows it, starting with https://www.sec.gov/Archives/edgar/data/')
   const accession = first + '-' + year + '-' + last
   const folder = 'https://www.sec.gov/Archives/edgar/data/' + Number(cik) + '/' + first + year + last + '/'
@@ -112,24 +113,27 @@ export async function read(link, exhibit, request = fetch, words) {
   }).filter(({ type }) => !/^(?:GRAPHIC|ZIP|EXCEL|JSON|XML|EX-101.*)$/.test(type))
   const isExhibit = ({ type }) => type.startsWith('EX-')
   const number = exhibit?.toUpperCase().replace(/^EX-/, '')
-  const shown = documents.filter(number
-    ? ({ type }) => type.startsWith('EX-' + number) && !/^\w/.test(type.slice(number.length + 3))
-    : document => words || !isExhibit(document))
+  // The link of an exhibit, as a search gives it, shows this one.
+  const linked = documents.filter(document => isExhibit(document) && document.url === folder + file)
+  const shown = number
+    ? documents.filter(({ type }) => type.startsWith('EX-' + number) && !/^\w/.test(type.slice(number.length + 3)))
+    : linked.length ? linked : documents.filter(document => words || !isExhibit(document))
   if (!shown.length) throw Error(number
     ? 'No exhibit ' + number + ' in this filing. It has ' + (documents.filter(isExhibit).map(d => d.type).join(', ') || 'none') + '.'
     : 'No readable document in this filing. Open ' + folder + accession + '-index.html')
   const isCut = size > limit
   const places = new Map(words ? shown.map(document => [document, paragraphs(document.text, words)]) : [])
   if (words && ![...places.values()].flat().length)
-    throw Error('No text with "' + words + '" in ' + shown.map(({ type }) => type).join(', ') + '.' +
-      (isCut ? ' Only the first 16 MiB of this filing were read.' : ''))
+    throw Error('No text with "' + words + '" in ' + shown.map(({ type }) => type).join(', ') + ' of ' + accession + '.' +
+      (isCut ? ' Only the first 16 MiB of this filing were searched.' : ''))
   return {
     schemaVersion: 1, mode: 'read',
     entity: { cik: cik.padStart(10, '0'), name: field(owner, 'COMPANY CONFORMED NAME') },
     form, accession, filed: day(field(header, 'FILED AS OF DATE')), report: day(field(header, 'CONFORMED PERIOD OF REPORT')),
     url: folder + accession + '-index.html',
     warnings: isCut
-      ? ['Only the first 16 MiB of this filing were read. What you see is complete, but exhibits can be missing from the list.'] : [],
+      ? ['Only the first 16 MiB of this filing were read. What you see is complete, but exhibits after that are missing from the list' +
+          (words ? ' and were not searched.' : '.')] : [],
     documents: documents.map((document) => {
       const { text, ...rest } = document
       if (!shown.includes(document)) return rest

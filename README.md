@@ -57,7 +57,7 @@ node src/cli.js read https://www.sec.gov/Archives/edgar/data/886158/000119312523
 
 - **`find`** gives the number the SEC uses for a company, its Central Index Key (CIK). It knows tickers, current names and the names companies had before, also of companies that no longer exist. Check the names and dates before you go on. The SEC's own search leaves out some companies. If yours is missing, look at [EDGAR](https://www.sec.gov/edgar/search/).
 - **`sec`** lists the 8-K filings. Large companies need `--history` or a start date for older ones, as in `sec 19617 --history --since 2025-06-01` for JPMorgan. Add `--form 10-K,10-Q` for annual and quarterly reports instead, or `--form 6-K` for a foreign company, as in `sec 1639920 --form 6-K` for Spotify.
-- **`read`** shows the text of one filing of any form and lists its exhibits. The news is often in a press release, so read that too, with `--exhibit 99.1`. The filing says which number it has. Pictures and PDFs have no text. Open those in a browser.
+- **`read`** shows the text of one filing of any form and lists its exhibits. The news is often in a press release, so read that too, with `--exhibit 99.1` or its own link. The filing says which number it has. Pictures and PDFs have no text. Open those in a browser.
 
 **When did a company first say it?** `search` lists its filings with the exact words you give, oldest first, and names the exhibit that has them. `read --find` shows only the paragraphs with these words, in the form and all exhibits.
 
