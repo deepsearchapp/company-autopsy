@@ -34,6 +34,17 @@ test('an exhibit is chosen by its number', async () => {
   await assert.rejects(read(link, '9', answer()), /No exhibit 9 in this filing\. It has EX-10\.1, EX-99\.1, EX-99\.10\./)
   assert.match(renderFiling(await read(link, '10.1', answer())), /--- EX-10\.1 ---\nThis document has no text, only pictures or a PDF\. Open .*\/a\.pdf$/)
 })
+test('the link of an exhibit shows this exhibit', async () => {
+  const chosen = async (url, exhibit, words) => (await read(url, exhibit, answer(), words)).documents.filter(d => 'text' in d || d.places).map(d => d.type)
+  assert.deepEqual(await chosen(folder + 'ex-99.1.htm'), ['EX-99.1'])
+  assert.deepEqual(await chosen('https://www.sec.gov/ix?doc=' + new URL(folder).pathname + 'ex-99.10.htm#part'), ['EX-99.10'])
+  assert.deepEqual(await chosen(folder + 'ex-99.1.htm', '99.10'), ['EX-99.10'])
+  assert.deepEqual(await chosen(folder + 'ex-99.1.htm', undefined, 'press release'), ['EX-99.1'])
+  await assert.rejects(chosen(folder + 'ex-99.1.htm', undefined, 'slides'), /No text with "slides" in EX-99\.1 of 0000000001-25-000004\./)
+  // The link of the form stands for the whole filing.
+  assert.deepEqual(await chosen(folder + '8-k.htm'), ['8-K'])
+  assert.deepEqual(await chosen(folder + '8-k.htm', undefined, 'press release'), ['8-K', 'EX-10.1', 'EX-99.1', 'EX-99.10'])
+})
 test('the text is what a browser shows', () => {
   for (const [html, text] of [
     ['<p>Company&#146;s &ldquo;plan&rdquo;&nbsp;&mdash; caf&eacute; &amp; &#8364;5 &#x2022; &unknown;</p>', 'Company’s “plan” — café & €5 • &unknown;'],
@@ -55,7 +66,9 @@ test('a very large filing is read in part, with a warning', async () => {
   const large = header + part('8-K', '<p>Item 8.01</p>') + part('GRAPHIC', 'M'.repeat(17 * 1024 * 1024)) + part('EX-99.1', '<p>Lost</p>')
   const { documents, warnings } = await read(link, undefined, answer(large))
   assert.deepEqual(documents.map(d => d.type), ['8-K'])
-  assert.match(warnings.join(), /first 16 MiB/)
+  assert.match(warnings.join(), /first 16 MiB.*missing from the list\./)
+  assert.match((await read(link, undefined, answer(large), 'item')).warnings.join(), /first 16 MiB.*were not searched\./)
+  await assert.rejects(read(link, undefined, answer(large), 'lost'), /Only the first 16 MiB of this filing were searched\./)
 })
 test('other links and answers are refused', async () => {
   const none = async () => assert.fail('no request expected')
@@ -71,4 +84,25 @@ test('read shows the form and names its exhibits', () => {
   assert.equal(stdout, ['SWITCHYARD LANTERN CO  ·  CIK 0000000012', '8-K  ·  filed 2025-05-06  ·  report 2025-04-29  ·  0000000001-25-000004', link, '',
     '8-K  20 characters  About 8-K', 'EX-10.1  0 characters  About EX-10.1', 'EX-99.1  13 characters  About EX-99.1', 'EX-99.10  6 characters  About EX-99.10',
     'To read an exhibit, add for example --exhibit 99.1', '', '--- 8-K ---', 'Item 2.01 Completed.', ''].join('\n'))
+})
+test('a search shows the paragraphs with the words, in the form and its exhibits', async () => {
+  const body = header + part('8-K', '<p>Item 8.01</p><p>There is substantial doubt about the Company&#8217;s plan.</p><p>Signature</p>') +
+    part('EX-99.1', '<p>Substantial\n doubt &#8212; twice, substantial doubt.</p><p>About us</p><p>No substantial doubt remains.</p>') + part('EX-99.2', '<p>Slides</p>')
+  const found = async (words, exhibit) => (await read(link, exhibit, answer(body), words)).documents.map(({ type, places, text }) => {
+    assert.equal(text, undefined)
+    return [type, places]
+  })
+  const [first, ...others] = ['There is substantial doubt about the Company’s plan.', 'Substantial doubt — twice, substantial doubt.', 'No substantial doubt remains.']
+  assert.deepEqual(await found('SUBSTANTIAL  doubt'), [['8-K', [first]], ['EX-99.1', others], ['EX-99.2', []]])
+  assert.deepEqual(await found("the company's plan"), [['8-K', [first]], ['EX-99.1', []], ['EX-99.2', []]])
+  assert.deepEqual(await found('doubt - twice', '99.1'), [['8-K', undefined], ['EX-99.1', [others[0]]], ['EX-99.2', undefined]])
+  await assert.rejects(found('.*'), /No text with "\.\*" in 8-K, EX-99\.1, EX-99\.2 of 0000000001-25-000004\./)
+  await assert.rejects(found('doubt', '99.2'), /No text with "doubt" in EX-99\.2 of /)
+  const shown = renderFiling(await read(link, undefined, answer(body), 'substantial doubt'))
+  assert.match(shown, new RegExp('--- 8-K ---\n' + first + '\n\n--- EX-99\\.1 ---\n' + others.join('\n…\n') + '$'))
+  assert.doesNotMatch(shown, /To read an exhibit/)
+})
+test('a paragraph of a typewriter page has several lines', async () => {
+  const body = header + part('8-K', '\nItem 5. Other\n\n  There is substantial\n  doubt about the plan.\n\nSignature\n', '')
+  assert.deepEqual((await read(link, undefined, answer(body), 'substantial doubt')).documents[0].places, ['  There is substantial\n  doubt about the plan.'])
 })

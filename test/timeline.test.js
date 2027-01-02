@@ -111,6 +111,10 @@ test('other forms are listed on request, with their amendments and without items
   assert.ok(!list('DEF 14A').warnings.some(w => /follows/.test(w)))
   assert.match(list('20-F').warnings.join(), /None of the filings is a Form 20-F\. The most frequent forms are 10-K, /)
   assert.ok(!list('10-K').warnings.some(w => /None of/.test(w)))
+  const all = list('all')
+  assert.deepEqual(all.counts, { filings: 5, amendments: 1 })
+  assert.deepEqual(all.entries.filter(e => e.items.length).map(e => e.form), ['8-K'])
+  assert.deepEqual(all.warnings, build(input).warnings)
 })
 test('the hint about Form 6-K ends when it is listed', () => {
   const foreign = edit(a => { a.form = ['6-K', '6-K/A', '20-F', '6-K', '6-K'] })

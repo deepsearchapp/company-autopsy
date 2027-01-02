@@ -2,7 +2,7 @@ import { get } from './source.js'
 
 const limit = 16 * 1024 * 1024
 const windows = new TextDecoder('windows-1252')
-const named = {
+export const named = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', shy: '',
   lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—', hellip: '…', bull: '•', middot: '·',
   sect: '§', para: '¶', dagger: '†', Dagger: '‡', deg: '°', copy: '©', reg: '®', trade: '™', cent: '¢', pound: '£',
@@ -64,9 +64,28 @@ const typed = text => text.replace(/<\/?(?:page|table|caption|s|c|fn)>/gi, '').r
 const day = digits => digits?.replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3') ?? null
 const clean = text => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
 
+// The paragraphs with some words. Capital letters, line breaks and the form of quotes and dashes don't matter.
+function paragraphs(text, words) {
+  const pattern = words.trim().replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/['‘’]/g, "['‘’]").replace(/["“”]/g, '["“”]')
+    .replace(/[-‐-―]/g, '[-‐-―]').replace(/\s+/g, '\\s+')
+  // Typewriter pages have several lines in a paragraph and an empty one after it.
+  const gap = text.includes('\n\n') ? '\n\n' : '\n'
+  const places = []
+  let end = -1
+  for (const { 0: found, index } of text.matchAll(new RegExp(pattern, 'giu'))) {
+    if (index < end) continue
+    const before = text.lastIndexOf(gap, index)
+    const after = text.indexOf(gap, index + found.length)
+    end = after < 0 ? text.length : after
+    places.push(text.slice(before < 0 ? 0 : before + gap.length, end))
+  }
+  return places
+}
+
 // One filing with its exhibits. EDGAR keeps them together in a text file that exists for every year.
-export async function read(link, exhibit, request = fetch) {
-  const [, cik, first, year, last] = /\/edgar\/data\/(\d{1,10})\/(\d{10})-?(\d\d)-?(\d{6})/.exec(link) ?? []
+export async function read(link, exhibit, request = fetch, words) {
+  const [, cik, first, year, last, file] =
+    /\/edgar\/data\/(\d{1,10})\/(\d{10})-?(\d\d)-?(\d{6})(?:\/([^/?#&]+))?/.exec(link) ?? []
   if (!cik) throw Error('Expected the link of a filing as the timeline shows it, starting with https://www.sec.gov/Archives/edgar/data/')
   const accession = first + '-' + year + '-' + last
   const folder = 'https://www.sec.gov/Archives/edgar/data/' + Number(cik) + '/' + first + year + last + '/'
@@ -94,19 +113,32 @@ export async function read(link, exhibit, request = fetch) {
   }).filter(({ type }) => !/^(?:GRAPHIC|ZIP|EXCEL|JSON|XML|EX-101.*)$/.test(type))
   const isExhibit = ({ type }) => type.startsWith('EX-')
   const number = exhibit?.toUpperCase().replace(/^EX-/, '')
-  const shown = documents.filter(number
-    ? ({ type }) => type.startsWith('EX-' + number) && !/^\w/.test(type.slice(number.length + 3))
-    : document => !isExhibit(document))
+  // The link of an exhibit, as a search gives it, shows this one.
+  const linked = documents.filter(document => isExhibit(document) && document.url === folder + file)
+  const shown = number
+    ? documents.filter(({ type }) => type.startsWith('EX-' + number) && !/^\w/.test(type.slice(number.length + 3)))
+    : linked.length ? linked : documents.filter(document => words || !isExhibit(document))
   if (!shown.length) throw Error(number
     ? 'No exhibit ' + number + ' in this filing. It has ' + (documents.filter(isExhibit).map(d => d.type).join(', ') || 'none') + '.'
     : 'No readable document in this filing. Open ' + folder + accession + '-index.html')
+  const isCut = size > limit
+  const places = new Map(words ? shown.map(document => [document, paragraphs(document.text, words)]) : [])
+  if (words && ![...places.values()].flat().length)
+    throw Error('No text with "' + words + '" in ' + shown.map(({ type }) => type).join(', ') + ' of ' + accession + '.' +
+      (isCut ? ' Only the first 16 MiB of this filing were searched.' : ''))
   return {
     schemaVersion: 1, mode: 'read',
     entity: { cik: cik.padStart(10, '0'), name: field(owner, 'COMPANY CONFORMED NAME') },
     form, accession, filed: day(field(header, 'FILED AS OF DATE')), report: day(field(header, 'CONFORMED PERIOD OF REPORT')),
     url: folder + accession + '-index.html',
-    warnings: size > limit ? ['Only the first 16 MiB of this filing were read. Exhibits can be missing from the list.'] : [],
-    documents: documents.map(({ text, ...rest }, i) => shown.includes(documents[i]) ? { ...rest, text } : rest)
+    warnings: isCut
+      ? ['Only the first 16 MiB of this filing were read. What you see is complete, but exhibits after that are missing from the list' +
+          (words ? ' and were not searched.' : '.')] : [],
+    documents: documents.map((document) => {
+      const { text, ...rest } = document
+      if (!shown.includes(document)) return rest
+      return words ? { ...rest, places: places.get(document) } : { ...rest, text }
+    })
   }
 }
 
@@ -119,12 +151,14 @@ export function renderFiling({ entity, form, accession, filed, report, url, warn
   ]
   for (const { type, characters, description } of documents)
     lines.push(type + '  ' + characters + ' characters' + (description && description !== type ? '  ' + description : ''))
-  const others = documents.filter(({ type, text }) => type.startsWith('EX-') && text === undefined)
+  const others = documents.filter(({ type, text, places }) => type.startsWith('EX-') && text === undefined && !places)
   // Press releases have the number 99.
   const exhibit = others.find(({ type }) => type.startsWith('EX-99')) ?? others[0]
   if (exhibit) lines.push('To read an exhibit, add for example --exhibit ' + exhibit.type.slice(3))
   lines.push('')
-  for (const { type, text, url: link } of documents)
+  for (const { type, text, places, url: link } of documents) {
     if (text !== undefined) lines.push('--- ' + type + ' ---', text || 'This document has no text, only pictures or a PDF. Open ' + link, '')
+    if (places?.length) lines.push('--- ' + type + ' ---', places.join('\n…\n'), '')
+  }
   return lines.join('\n').trimEnd()
 }
